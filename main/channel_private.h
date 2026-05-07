@@ -34,6 +34,8 @@ struct ast_channel_id {
 	char tenant_id[AST_MAX_TENANT_ID];	/*!< Multi-tenant identifier */
 };
 
+struct manager_channel_variable;
+
 /*!
  * \brief Main Channel structure associated with a channel.
  *
@@ -200,6 +202,7 @@ struct ast_channel {
 	struct ast_flags snapshot_segment_flags; /*!< Flags regarding the segments of the snapshot */
 	int linked_in_container; /*!< Whether this channel is linked in a storage container */
 	struct ast_endpoint *endpoint; /*!< The endpoint associated with this channel */
+	AST_VECTOR(, struct manager_channel_variable *) ari_report_vars;	/*!< Channel variables/function to be included in ARI events */
 };
 
 #if defined(__cplusplus) || defined(c_plusplus)

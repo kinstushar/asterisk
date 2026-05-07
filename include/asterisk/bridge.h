@@ -72,6 +72,7 @@ extern "C" {
 #include "asterisk/bridge_features.h"
 #include "asterisk/bridge_channel.h"
 #include "asterisk/bridge_roles.h"
+#include "asterisk/chanvars.h"
 #include "asterisk/dsp.h"
 #include "asterisk/uuid.h"
 
@@ -83,6 +84,7 @@ struct a02_container;
 struct ast_bridge_technology;
 struct ast_bridge;
 struct ast_bridge_tech_optimizations;
+struct manager_bridge_variable;
 
 /*! \brief Capabilities for a bridge technology */
 enum ast_bridge_capability {
@@ -345,6 +347,8 @@ struct ast_bridge_snapshot {
 	enum ast_bridge_video_mode_type video_mode;
 	/*! The time of bridge creation */
 	struct timeval creationtime;
+	/*! Variables to be included in ARI events */
+	struct varshead *bridgevars;
 };
 
 /*!
@@ -410,6 +414,10 @@ struct ast_bridge {
 	struct ast_bridge_snapshot *current_snapshot;
 	/*! The time of bridge creation */
 	struct timeval creationtime;
+	/*! A linked list for bridge variables */
+	struct varshead vars;
+	/*! Bridge variables/function names to be included in ARI events */
+	AST_VECTOR(, struct manager_bridge_variable *) ari_report_vars;
 };
 
 /*! \brief Bridge base class virtual method table. */
@@ -853,6 +861,11 @@ int ast_bridge_unsuspend(struct ast_bridge *bridge, struct ast_channel *chan);
  * \param pvtid Private CallID of the bridged peer
  */
 void ast_bridge_vars_set(struct ast_channel *chan, const char *name, const char *pvtid);
+
+/* Bridge variable accessors */
+int ast_bridge_setvar(struct ast_bridge *bridge, const char *name, const char *value, int report_events);
+const char *ast_bridge_getvar(const struct ast_bridge *bridge, const char *name);
+struct varshead *ast_bridge_get_ari_vars(struct ast_bridge *bridge);
 
 struct ast_unreal_pvt;
 

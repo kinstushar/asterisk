@@ -149,6 +149,32 @@ static unsigned int optimization_id;
 /* Variable name - stores peer information about the most recent attended transfer */
 #define ATTENDEDTRANSFER "ATTENDEDTRANSFER"
 
+struct manager_bridge_variable {
+	unsigned int isfunc;
+	char name[];
+};
+
+static struct manager_bridge_variable *manager_bridge_variable_alloc(const char *var)
+{
+	struct manager_bridge_variable *mbv;
+
+	if (!(mbv = ast_calloc(1, sizeof(*mbv) + strlen(var) + 1))) {
+		return NULL;
+	}
+
+	strcpy(mbv->name, var); /* SAFE */
+	if (strchr(var, '(')) {
+		mbv->isfunc = 1;
+	}
+
+	return mbv;
+}
+
+static int mbv_name_cmp(struct manager_bridge_variable *mbv, const char *name)
+{
+	return !strcmp(mbv->name, name);
+}
+
 static void cleanup_video_mode(struct ast_bridge *bridge);
 
 /*! Default DTMF keys for built in features */
@@ -659,6 +685,7 @@ static void bridge_handle_actions(struct ast_bridge *bridge)
 static void destroy_bridge(void *obj)
 {
 	struct ast_bridge *bridge = obj;
+	struct ast_var_t *var;
 
 	ast_debug(1, "Bridge " BRIDGE_PRINTF_SPEC ": actually destroying %s bridge, nobody wants it anymore\n",
 		BRIDGE_PRINTF_VARS(bridge), bridge->v_table->name);
@@ -708,6 +735,12 @@ static void destroy_bridge(void *obj)
 	ast_string_field_free_memory(bridge);
 	ao2_cleanup(bridge->current_snapshot);
 	bridge->current_snapshot = NULL;
+	while ((var = AST_LIST_REMOVE_HEAD(&bridge->vars, entries))) {
+		ast_var_delete(var);
+	}
+	AST_LIST_HEAD_INIT_NOLOCK(&bridge->vars);
+	AST_VECTOR_RESET(&bridge->ari_report_vars, ast_free);
+	AST_VECTOR_FREE(&bridge->ari_report_vars);
 }
 
 struct ast_bridge *bridge_register(struct ast_bridge *bridge)
@@ -776,6 +809,8 @@ struct ast_bridge *bridge_alloc(size_t size, const struct ast_bridge_methods *v_
 	bridge->v_table = v_table;
 
 	AST_VECTOR_INIT(&bridge->media_types, AST_MEDIA_TYPE_END);
+	AST_LIST_HEAD_INIT_NOLOCK(&bridge->vars);
+	AST_VECTOR_INIT(&bridge->ari_report_vars, 8);
 
 	return bridge;
 }
@@ -1284,6 +1319,109 @@ void ast_bridge_vars_set(struct ast_channel *chan, const char *name, const char 
 	pbx_builtin_setvar_helper(chan, "BRIDGEPEER", name);
 	pbx_builtin_setvar_helper(chan, "BRIDGEPVTCALLID", pvtid);
 	ast_channel_stage_snapshot_done(chan);
+}
+
+static int bridge_set_ari_var_report(struct ast_bridge *bridge, const char *variable,
+	int report_events)
+{
+	struct manager_bridge_variable *mbv;
+
+	if (ast_strlen_zero(variable)) {
+		return -1;
+	}
+
+	if (!report_events) {
+		AST_VECTOR_REMOVE_CMP_UNORDERED(&bridge->ari_report_vars, variable,
+			mbv_name_cmp, ast_free);
+		return 0;
+	}
+
+	if (AST_VECTOR_GET_CMP(&bridge->ari_report_vars, variable, mbv_name_cmp)) {
+		return 0; /* already present */
+	}
+
+	mbv = manager_bridge_variable_alloc(variable);
+	if (!mbv) {
+		return -1;
+	}
+
+	if (AST_VECTOR_APPEND(&bridge->ari_report_vars, mbv)) {
+		ast_free(mbv);
+		return -1;
+	}
+
+	return 0;
+}
+
+int ast_bridge_setvar(struct ast_bridge *bridge, const char *name, const char *value,
+	int report_events)
+{
+	struct ast_var_t *var;
+
+	AST_LIST_TRAVERSE_SAFE_BEGIN(&bridge->vars, var, entries) {
+		if (!strcmp(ast_var_name(var), name)) {
+			AST_LIST_REMOVE_CURRENT(entries);
+			ast_var_delete(var);
+			break;
+		}
+	}
+	AST_LIST_TRAVERSE_SAFE_END;
+
+	if (ast_strlen_zero(value)) {
+		return bridge_set_ari_var_report(bridge, name, report_events);
+	}
+
+	var = ast_var_assign(name, value);
+	if (!var) {
+		return -1;
+	}
+
+	if (bridge_set_ari_var_report(bridge, name, report_events)) {
+		ast_var_delete(var);
+		return -1;
+	}
+
+	AST_LIST_INSERT_TAIL(&bridge->vars, var, entries);
+	return 0;
+}
+
+const char *ast_bridge_getvar(const struct ast_bridge *bridge, const char *name)
+{
+	return ast_var_find(&bridge->vars, name);
+}
+
+struct varshead *ast_bridge_get_ari_vars(struct ast_bridge *bridge)
+{
+	struct varshead *ret;
+	struct manager_bridge_variable *mbv;
+	size_t i;
+
+	if (AST_VECTOR_SIZE(&bridge->ari_report_vars) == 0) {
+		return NULL;
+	}
+
+	ret = ast_var_list_create();
+	if (!ret) {
+		return NULL;
+	}
+
+	for (i = 0; i < AST_VECTOR_SIZE(&bridge->ari_report_vars); ++i) {
+		const char *val = NULL;
+		struct ast_var_t *var;
+
+		mbv = AST_VECTOR_GET(&bridge->ari_report_vars, i);
+		val = ast_bridge_getvar(bridge, mbv->name);
+
+		var = ast_var_assign(mbv->name, val ? val : "");
+		if (!var) {
+			ast_var_list_destroy(ret);
+			return NULL;
+		}
+
+		AST_LIST_INSERT_TAIL(ret, var, entries);
+	}
+
+	return ret;
 }
 
 /*!

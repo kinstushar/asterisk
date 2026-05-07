@@ -970,6 +970,7 @@ typedef int(*ast_timing_func_t)(const void *data);
  */
 
 struct ast_channel;
+struct manager_channel_variable;
 
 /*! \brief ast_channel_tech Properties */
 enum {
@@ -4420,6 +4421,15 @@ int ast_channel_fd_count(const struct ast_channel *chan);
  */
 int ast_channel_fd_add(struct ast_channel *chan, int value);
 
+/* ari_report_vars vector accessors */
+size_t ast_channel_internal_ari_report_vars_count(const struct ast_channel *chan);
+struct manager_channel_variable *ast_channel_internal_ari_report_vars_get(
+	const struct ast_channel *chan, size_t index);
+int ast_channel_internal_ari_report_vars_append(struct ast_channel *chan,
+	struct manager_channel_variable *value);
+struct manager_channel_variable *ast_channel_internal_ari_report_vars_remove(
+	struct ast_channel *chan, size_t index);
+
 pthread_t ast_channel_blocker(const struct ast_channel *chan);
 void ast_channel_blocker_set(struct ast_channel *chan, pthread_t value);
 
@@ -4608,6 +4618,20 @@ void ast_channel_set_ari_vars(size_t varc, char **vars);
  * \retval NULL on error
  */
 struct varshead *ast_channel_get_ari_vars(struct ast_channel *chan);
+
+/*!
+ * \since 20.20.0
+ * \since 22.10.0
+ * \since 23.4.0
+ * \brief Set whether a channel variable should be included in Rest events on the channel.
+ *
+ * \param chan Channel to update.
+ * \param variable Variable name or dialplan function expression.
+ * \param report_events Non-zero to include in Rest events, zero to omit.
+ * \retval 0 on success
+ * \retval -1 on failure
+ */
+int ast_channel_set_ari_var_report(struct ast_channel *chan, const char *variable, int report_events);
 
 /*!
  * \since 12

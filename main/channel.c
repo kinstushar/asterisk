@@ -7878,6 +7878,22 @@ AST_RWLIST_HEAD(external_vars, manager_channel_variable);
 static struct external_vars ami_vars;
 static struct external_vars ari_vars;
 
+static struct manager_channel_variable *manager_channel_variable_alloc(const char *var)
+{
+	struct manager_channel_variable *mcv;
+
+	if (!(mcv = ast_calloc(1, sizeof(*mcv) + strlen(var) + 1))) {
+		return NULL;
+	}
+
+	strcpy(mcv->name, var); /* SAFE */
+	if (strchr(var, '(')) {
+		mcv->isfunc = 1;
+	}
+
+	return mcv;
+}
+
 static void free_external_channelvars(struct external_vars *channelvars)
 {
 	struct manager_channel_variable *var;
@@ -7917,14 +7933,12 @@ static void channel_set_external_vars(struct external_vars *channelvars, size_t 
 	AST_RWLIST_WRLOCK(channelvars);
 	for (i = 0; i < varc; ++i) {
 		const char *var = vars[i];
-		struct manager_channel_variable *mcv;
-		if (!(mcv = ast_calloc(1, sizeof(*mcv) + strlen(var) + 1))) {
+		struct manager_channel_variable *mcv = manager_channel_variable_alloc(var);
+
+		if (!mcv) {
 			break;
 		}
-		strcpy(mcv->name, var); /* SAFE */
-		if (strchr(var, '(')) {
-			mcv->isfunc = 1;
-		}
+
 		AST_RWLIST_INSERT_TAIL(channelvars, mcv, entry);
 	}
 	AST_RWLIST_UNLOCK(channelvars);
@@ -7939,6 +7953,59 @@ void ast_channel_set_manager_vars(size_t varc, char **vars)
 void ast_channel_set_ari_vars(size_t varc, char **vars)
 {
 	channel_set_external_vars(&ari_vars, varc, vars);
+}
+
+int ast_channel_set_ari_var_report(struct ast_channel *chan, const char *variable, int report_events)
+{
+	struct manager_channel_variable *mcv;
+	size_t i;
+
+	SCOPED_CHANNELLOCK(lock, chan);
+
+	if (ast_strlen_zero(variable)) {
+		return -1;
+	}
+
+	if (!report_events) {
+		for (i = 0; i < ast_channel_internal_ari_report_vars_count(chan); ++i) {
+			mcv = ast_channel_internal_ari_report_vars_get(chan, i);
+			if (!strcmp(mcv->name, variable)) {
+				mcv = ast_channel_internal_ari_report_vars_remove(chan, i);
+				ast_free(mcv);
+				break;
+			}
+		}
+		return 0;
+	}
+
+	for (i = 0; i < ast_channel_internal_ari_report_vars_count(chan); ++i) {
+		mcv = ast_channel_internal_ari_report_vars_get(chan, i);
+		if (!strcmp(mcv->name, variable)) {
+			if (report_events) {
+				return 0;
+			}
+
+			mcv = ast_channel_internal_ari_report_vars_remove(chan, i);
+			ast_free(mcv);
+			return 0;
+		}
+	}
+
+	if (!report_events) {
+		return 0;
+	}
+
+	mcv = manager_channel_variable_alloc(variable);
+	if (!mcv) {
+		return -1;
+	}
+
+	if (ast_channel_internal_ari_report_vars_append(chan, mcv)) {
+		ast_free(mcv);
+		return -1;
+	}
+
+	return 0;
 }
 
 /*!
@@ -8034,7 +8101,75 @@ struct varshead *ast_channel_get_manager_vars(struct ast_channel *chan)
 
 struct varshead *ast_channel_get_ari_vars(struct ast_channel *chan)
 {
-	return channel_get_external_vars(&ari_vars, chan);
+	RAII_VAR(struct varshead *, ret, NULL, ao2_cleanup);
+	RAII_VAR(struct ast_str *, tmp, NULL, ast_free);
+	struct manager_channel_variable *mcv;
+	size_t i;
+
+	SCOPED_CHANNELLOCK(lock, chan);
+
+	ret = channel_get_external_vars(&ari_vars, chan);
+
+	if (ast_channel_internal_ari_report_vars_count(chan) == 0) {
+		if (!ret) {
+			return NULL;
+		}
+
+		ao2_ref(ret, +1);
+		return ret;
+	}
+
+	if (!ret) {
+		ret = ao2_alloc(sizeof(*ret), varshead_dtor);
+		if (!ret) {
+			return NULL;
+		}
+	}
+
+	tmp = ast_str_create(16);
+	if (!tmp) {
+		return NULL;
+	}
+
+	for (i = 0; i < ast_channel_internal_ari_report_vars_count(chan); ++i) {
+		const char *val = NULL;
+		struct ast_var_t *var;
+		int already_present = 0;
+		struct ast_var_t *existing;
+
+		mcv = ast_channel_internal_ari_report_vars_get(chan, i);
+
+		AST_LIST_TRAVERSE(ret, existing, entries) {
+			if (!strcmp(ast_var_name(existing), mcv->name)) {
+				already_present = 1;
+				break;
+			}
+		}
+		if (already_present) {
+			continue;
+		}
+
+		if (mcv->isfunc) {
+			if (ast_func_read2(chan, mcv->name, &tmp, 0) == 0) {
+				val = ast_str_buffer(tmp);
+			} else {
+				ast_log(LOG_ERROR,
+					"Error invoking function %s\n", mcv->name);
+			}
+		} else {
+			val = pbx_builtin_getvar_helper(chan, mcv->name);
+		}
+
+		var = ast_var_assign(mcv->name, val ? val : "");
+		if (!var) {
+			return NULL;
+		}
+
+		AST_RWLIST_INSERT_TAIL(ret, var, entries);
+	}
+
+	ao2_ref(ret, +1);
+	return ret;
 }
 
 void ast_channel_close_storage(void)
