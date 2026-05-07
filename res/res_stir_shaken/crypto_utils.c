@@ -918,8 +918,8 @@ char *crypto_get_cert_subject(X509 *cert, const char *short_name)
 {
 	size_t len = 0;
 	RAII_VAR(char *, buffer, NULL, ast_std_free);
+	RAII_VAR(char *, search, NULL, ast_free);
 	char *search_buff = NULL;
-	char *search = NULL;
 	size_t search_len = 0;
 	char *rtn = NULL;
 	char *line = NULL;
@@ -971,7 +971,6 @@ char *crypto_get_cert_subject(X509 *cert, const char *short_name)
 		}
 	}
 
-	ast_std_free(search);
 	return rtn;
 }
 
