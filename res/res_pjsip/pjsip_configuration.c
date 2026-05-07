@@ -1021,7 +1021,17 @@ static int dtls_handler(const struct aco_option *opt,
 static int dtlsverify_to_str(const void *obj, const intptr_t *args, char **buf)
 {
 	const struct ast_sip_endpoint *endpoint = obj;
-	*buf = ast_strdup(AST_YESNO(endpoint->media.rtp.dtls_cfg.verify));
+	if (!endpoint->media.rtp.dtls_cfg.verify) {
+		*buf = ast_strdup("None");
+	} else {
+		struct ast_str *ds = ast_str_create(sizeof("fingerprint,certifidcate"));
+		if (endpoint->media.rtp.dtls_cfg.verify & AST_RTP_DTLS_VERIFY_FINGERPRINT)
+			ast_str_append(&ds, 0, ast_str_strlen(ds) ? ",%s" : "%s", "fingerprint");
+		if (endpoint->media.rtp.dtls_cfg.verify & AST_RTP_DTLS_VERIFY_CERTIFICATE)
+			ast_str_append(&ds, 0, ast_str_strlen(ds) ? ",%s" : ",%s", "certificate");
+		*buf = ast_strdup(ast_str_buffer(ds));
+		ast_free(ds);
+	}
 	return 0;
 }
 
